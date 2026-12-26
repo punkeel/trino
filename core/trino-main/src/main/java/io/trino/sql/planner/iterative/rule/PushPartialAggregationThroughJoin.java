@@ -49,6 +49,8 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static com.google.common.collect.Sets.intersection;
 import static io.trino.SystemSessionProperties.isPushPartialAggregationThroughJoin;
+import static io.trino.sql.ir.Booleans.TRUE;
+import static io.trino.sql.planner.DeterminismEvaluator.isDeterministic;
 import static io.trino.sql.planner.iterative.rule.PushProjectionThroughJoin.pushProjectionThroughJoin;
 import static io.trino.sql.planner.iterative.rule.Util.restrictOutputs;
 import static io.trino.sql.planner.plan.AggregationNode.Step.INTERMEDIATE;
@@ -153,6 +155,12 @@ public class PushPartialAggregationThroughJoin
         JoinNode joinNode = (JoinNode) context.getLookup().resolve(aggregationNode.getSource());
 
         if (joinNode.getType() != JoinType.INNER) {
+            return Result.empty();
+        }
+
+        // The pushed aggregation groups by every column the join filter reads, so a deterministic filter treats all rows
+        // of a group alike. A non-deterministic one would decide once for each group instead of once for each row.
+        if (!isDeterministic(joinNode.getFilter().orElse(TRUE))) {
             return Result.empty();
         }
 
