@@ -13,7 +13,11 @@
  */
 package io.trino.sql.query;
 
+import com.google.common.collect.ImmutableMap;
 import io.trino.Session;
+import io.trino.plugin.tpch.TpchPlugin;
+import io.trino.testing.QueryRunner;
+import io.trino.testing.StandaloneQueryRunner;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -23,7 +27,10 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 import static io.trino.SystemSessionProperties.PUSH_PARTIAL_AGGREGATION_THROUGH_JOIN;
+import static io.trino.plugin.tpch.TpchMetadata.TINY_SCHEMA_NAME;
 import static io.trino.server.testing.TestingTrinoServer.SESSION_START_TIME_PROPERTY;
+import static io.trino.testing.TestingHandles.TEST_CATALOG_NAME;
+import static io.trino.testing.TestingSession.testSessionBuilder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 import static org.junit.jupiter.api.parallel.ExecutionMode.CONCURRENT;
@@ -32,7 +39,21 @@ import static org.junit.jupiter.api.parallel.ExecutionMode.CONCURRENT;
 @Execution(CONCURRENT)
 public class TestAggregation
 {
-    private final QueryAssertions assertions = new QueryAssertions();
+    private final QueryAssertions assertions;
+
+    public TestAggregation()
+    {
+        Session session = testSessionBuilder()
+                .setCatalog(TEST_CATALOG_NAME)
+                .setSchema(TINY_SCHEMA_NAME)
+                .build();
+
+        QueryRunner runner = new StandaloneQueryRunner(session);
+        runner.installPlugin(new TpchPlugin());
+        runner.createCatalog(TEST_CATALOG_NAME, "tpch", ImmutableMap.of("tpch.splits-per-node", "1"));
+
+        assertions = new QueryAssertions(runner);
+    }
 
     @AfterAll
     public void teardown()
@@ -168,6 +189,24 @@ public class TestAggregation
                             (2, DECIMAL '44444444444444444444.2469135780', DECIMAL '22222222222222222222.1234567890'),
                             (3, DECIMAL '130303030303030303029.6666666633', DECIMAL '21717171717171717171.6111111106')) t(i, s, v)
                         """);
+    }
+
+    @Test
+    void testPartialAggregationThroughCrossJoinOverEmptyInput()
+    {
+        Session session = Session.builder(assertions.getDefaultSession())
+                .setSystemProperty(PUSH_PARTIAL_AGGREGATION_THROUGH_JOIN, "true")
+                .build();
+        // every grouping key comes from nation, so a partial aggregation over orders would have no grouping keys,
+        // and the single nation keeps the join from growing, so the rule still considers the move
+        assertThat(assertions.query(session,
+                """
+                SELECT n.name, sum(o.totalprice)
+                FROM orders o, nation n
+                WHERE o.totalprice < 0 AND n.nationkey = 0
+                GROUP BY n.name
+                """))
+                .returnsEmptyResult();
     }
 
     @Test

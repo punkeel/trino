@@ -38,6 +38,7 @@ import static io.trino.sql.ir.ComparisonOperator.LESS_THAN_OR_EQUAL;
 import static io.trino.sql.ir.TestingIr.comparison;
 import static io.trino.sql.planner.assertions.PlanMatchPattern.aggregation;
 import static io.trino.sql.planner.assertions.PlanMatchPattern.aggregationFunction;
+import static io.trino.sql.planner.assertions.PlanMatchPattern.globalAggregation;
 import static io.trino.sql.planner.assertions.PlanMatchPattern.join;
 import static io.trino.sql.planner.assertions.PlanMatchPattern.project;
 import static io.trino.sql.planner.assertions.PlanMatchPattern.singleGroupingSet;
@@ -224,6 +225,49 @@ public class TestPushPartialAggregationThroughJoin
                                                 PARTIAL,
                                                 values("FACT_DATE_ID", "AMOUNT")))
                                 .right(values("DATE_DIM_DATE_ID", "DATE_DIM_YEAR")))));
+    }
+
+    @Test
+    public void testPushesGlobalPartialAggregationThroughCrossJoin()
+    {
+        // a global aggregation produces a row for empty input either way
+        tester().assertThat(new PushPartialAggregationThroughJoin().pushPartialAggregationThroughJoinWithoutProjection())
+                .on(p -> p.aggregation(ab -> ab
+                        .source(
+                                p.join(
+                                        INNER,
+                                        p.values(p.symbol("AMOUNT")),
+                                        p.values(p.symbol("GROUP_BY"))))
+                        .addAggregation(p.symbol("AVG", DOUBLE), aggregation("avg", ImmutableList.of(new Reference(BIGINT, "AMOUNT"))), ImmutableList.of(DOUBLE))
+                        .globalGrouping()
+                        .step(PARTIAL)))
+                .matches(project(ImmutableMap.of("AVG", PlanMatchPattern.expression(new Reference(DOUBLE, "AVG"))),
+                        join(INNER, builder -> builder
+                                .left(
+                                        aggregation(
+                                                globalAggregation(),
+                                                ImmutableMap.of(Optional.of("AVG"), aggregationFunction("avg", ImmutableList.of("AMOUNT"))),
+                                                Optional.empty(),
+                                                PARTIAL,
+                                                values("AMOUNT")))
+                                .right(values("GROUP_BY")))));
+    }
+
+    @Test
+    public void testDoesNotPushPartialAggregationIfPushedGroupingSetIsEmpty()
+    {
+        // partial aggregation should not be pushed down because it would have no grouping keys
+        tester().assertThat(new PushPartialAggregationThroughJoin().pushPartialAggregationThroughJoinWithoutProjection())
+                .on(p -> p.aggregation(ab -> ab
+                        .source(
+                                p.join(
+                                        INNER,
+                                        p.values(p.symbol("AMOUNT")),
+                                        p.values(p.symbol("GROUP_BY"))))
+                        .addAggregation(p.symbol("AVG", DOUBLE), aggregation("avg", ImmutableList.of(new Reference(BIGINT, "AMOUNT"))), ImmutableList.of(DOUBLE))
+                        .singleGroupingSet(p.symbol("GROUP_BY"))
+                        .step(PARTIAL)))
+                .doesNotFire();
     }
 
     @Test

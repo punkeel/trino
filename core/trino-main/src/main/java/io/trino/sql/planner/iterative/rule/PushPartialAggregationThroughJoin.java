@@ -191,6 +191,11 @@ public class PushPartialAggregationThroughJoin
     {
         Set<Symbol> joinSourceSymbols = ImmutableSet.copyOf(joinSource.getOutputSymbols());
         List<Symbol> groupingSet = getPushedDownGroupingSet(node, joinSourceSymbols, intersection(getJoinRequiredSymbols(child), joinSourceSymbols));
+        if (groupingSet.isEmpty() && !node.getGroupingKeys().isEmpty()) {
+            // An aggregation without grouping keys produces a row even for empty input,
+            // and the join would turn that row into groups that do not exist
+            return Optional.empty();
+        }
         AggregationNode pushedAggregation = replaceAggregationSource(node, joinSource, groupingSet);
         if (skipPartialAggregationPushdown(child, node, pushedAggregation, context)) {
             return Optional.empty();
